@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Morpho Risk Checker</title>
+<style>
+  :root {
+    --bg: #0a0e0f;
+    --panel: #11181a;
+    --border: #1f2c2e;
+    --text: #d8e0dd;
+    --dim: #6b7d78;
+    --green: #2bd576;
+    --red: #ff4d5e;
+    --amber: #ffb340;
+    --mono: 'Courier New', monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    background-image: radial-gradient(circle at 20% 10%, #0f1a1c 0%, var(--bg) 60%);
+    color: var(--text);
+    font-family: var(--mono);
+    min-height: 100vh;
+    padding: 40px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .wrap { width: 100%; max-width: 720px; }
+  .brand { font-size: 12px; letter-spacing: 4px; color: var(--green); text-transform: uppercase; margin-bottom: 8px; }
+  h1 { font-size: 34px; font-weight: 700; letter-spacing: -1px; margin-bottom: 6px; }
+  .sub { color: var(--dim); font-size: 14px; margin-bottom: 32px; }
+  .box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px;
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  input {
+    flex: 1; min-width: 220px;
+    background: #0a0f10; border: 1px solid var(--border);
+    color: var(--text); font-family: var(--mono); font-size: 14px;
+    padding: 14px; border-radius: 7px; outline: none;
+  }
+  input:focus { border-color: var(--green); }
+  button {
+    background: var(--green); color: #06140c; border: none;
+    font-family: var(--mono); font-weight: 700; font-size: 14px;
+    letter-spacing: 1px; padding: 14px 24px; border-radius: 7px;
+    cursor: pointer; text-transform: uppercase; transition: transform .1s, opacity .2s;
+  }
+  button:hover { opacity: .85; }
+  button:active { transform: scale(.97); }
+  button:disabled { opacity: .4; cursor: wait; }
+  #result { margin-top: 24px; display: flex; flex-direction: column; gap: 14px; }
+  .msg { color: var(--dim); font-size: 14px; padding: 10px 2px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-left: 4px solid var(--dim); border-radius: 10px; padding: 18px 20px;
+    animation: rise .4s ease both;
+  }
+  .card.healthy { border-left-color: var(--green); }
+  .card.danger { border-left-color: var(--red); }
+  .card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+  .mkt { color: var(--dim); font-size: 13px; }
+  .tag { font-size: 11px; font-weight: 700; letter-spacing: 1px; padding: 4px 10px; border-radius: 20px; }
+  .tag.healthy { background: rgba(43,213,118,.12); color: var(--green); }
+  .tag.danger { background: rgba(255,77,94,.12); color: var(--red); }
+  .hf { font-size: 40px; font-weight: 700; letter-spacing: -1px; }
+  .hf.healthy { color: var(--green); }
+  .hf.danger { color: var(--red); }
+  .hf-label { font-size: 11px; color: var(--dim); letter-spacing: 2px; text-transform: uppercase; }
+  .rows { margin-top: 14px; display: flex; gap: 28px; flex-wrap: wrap; }
+  .rows div span { display: block; color: var(--dim); font-size: 11px; letter-spacing: 1px; text-transform: uppercase; }
+  .rows div b { font-size: 16px; font-weight: 700; }
+  .foot { margin-top: 40px; color: var(--dim); font-size: 12px; text-align: center; line-height: 1.6; }
+  @keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand">Morpho · Base</div>
+  <h1>Risk Checker</h1>
+  <p class="sub">Enter any wallet to see its liquidation risk on Morpho. Public data only.</p>
+  <div class="box">
+    <input id="wallet" type="text" placeholder="0x... wallet address" spellcheck="false">
+    <button id="check">Check</button>
+  </div>
+  <div id="result"></div>
+  <div class="foot">Reads on-chain data via public RPC. Not financial advice.<br>A health factor below 1.00 means the position can be liquidated.</div>
+</div>
+<script>
+  const btn = document.getElementById("check");
+  const input = document.getElementById("wallet");
+  const result = document.getElementById("result");
+
+  async function run() {
+    const wallet = input.value.trim();
+    if (!wallet) { result.innerHTML = '<div class="msg">Enter a wallet address first.</div>'; return; }
+    btn.disabled = true;
+    result.innerHTML = '<div class="msg">Scanning Morpho positions on Base...</div>';
+    try {
+      const res = await fetch("/check?wallet=" + encodeURIComponent(wallet));
+      const data = await res.json();
+      if (data.error) { result.innerHTML = '<div class="msg">Error: ' + data.error + '</div>'; return; }
+      if (!data.positions || data.positions.length === 0) {
+        result.innerHTML = '<div class="msg">No recent Morpho positions found for this wallet.</div>';
+        return;
+      }
+      result.innerHTML = data.positions.map(p => {
+        const danger = p.status === "LIQUIDATABLE";
+        const cls = danger ? "danger" : (p.status === "no debt" ? "" : "healthy");
+        return '<div class="card ' + cls + '">' +
+          '<div class="card-top"><span class="mkt">Market ' + p.market + '</span>' +
+          '<span class="tag ' + cls + '">' + p.status + '</span></div>' +
+          '<div class="hf-label">Health Factor</div>' +
+          '<div class="hf ' + cls + '">' + p.healthFactor + '</div>' +
+          '<div class="rows"><div><span>Debt</span><b>' + p.debt + '</b></div>' +
+          '<div><span>Collateral value</span><b>' + p.collateralValue + '</b></div></div></div>';
+      }).join("");
+    } catch (e) {
+      result.innerHTML = '<div class="msg">Error: ' + e.message + '</div>';
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  btn.onclick = run;
+  input.addEventListener("keydown", e => { if (e.key === "Enter") run(); });
+</script>
+</body>
+</html>

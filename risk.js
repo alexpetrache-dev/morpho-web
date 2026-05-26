@@ -1,0 +1,50 @@
+import { createPublicClient, http, parseAbiItem } from "viem";
+import { base } from "viem/chains";
+
+const MORPHO = "0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb";
+const client = createPublicClient({ chain: base, transport: http("https://mainnet.base.org") });
+const supplyCollateral = parseAbiItem("event SupplyCollateral(bytes32 indexed id, address indexed caller, address indexed onBehalf, uint256 assets)");
+
+const morphoAbi = [
+  { type:"function", name:"idToMarketParams", stateMutability:"view", inputs:[{type:"bytes32"}], outputs:[{type:"address"},{type:"address"},{type:"address"},{type:"address"},{type:"uint256"}] },
+  { type:"function", name:"market", stateMutability:"view", inputs:[{type:"bytes32"}], outputs:[{type:"uint128"},{type:"uint128"},{type:"uint128"},{type:"uint128"},{type:"uint128"},{type:"uint128"}] },
+  { type:"function", name:"position", stateMutability:"view", inputs:[{type:"bytes32"},{type:"address"}], outputs:[{type:"uint256"},{type:"uint128"},{type:"uint128"}] },
+];
+const oracleAbi = [{ type:"function", name:"price", stateMutability:"view", inputs:[], outputs:[{type:"uint256"}] }];
+const WAD = 10n ** 18n;
+const ORACLE_SCALE = 10n ** 36n;
+
+export async function checkRisk(user) {
+  const latest = await client.getBlockNumber();
+  const CHUNK = 10000n;
+  const CHUNKS = 5n;
+  const marketSet = new Set();
+  for (let i = 0n; i < CHUNKS; i++) {
+    const to = latest - (i * CHUNK);
+    const from = to - CHUNK + 1n;
+    const logs = await client.getLogs({ address: MORPHO, event: supplyCollateral, args: { onBehalf: user }, fromBlock: from, toBlock: to });
+    logs.forEach(l => marketSet.add(l.args.id));
+  }
+  const markets = [...marketSet];
+  const results = [];
+  for (const id of markets) {
+    const mp = await client.readContract({ address: MORPHO, abi: morphoAbi, functionName: "idToMarketParams", args: [id] });
+    const oracle = mp[2];
+    const lltv = mp[4];
+    const m = await client.readContract({ address: MORPHO, abi: morphoAbi, functionName: "market", args: [id] });
+    const p = await client.readContract({ address: MORPHO, abi: morphoAbi, functionName: "position", args: [id, user] });
+    const price = await client.readContract({ address: oracle, abi: oracleAbi, functionName: "price" });
+    const debt = m[3] === 0n ? 0n : (p[1] * m[2]) / m[3];
+    const collateralValue = (p[2] * price) / ORACLE_SCALE;
+    const maxBorrow = (collateralValue * lltv) / WAD;
+    const hf = debt === 0n ? null : Number((maxBorrow * WAD) / debt) / 1e18;
+    results.push({
+      market: id.slice(0, 10) + "...",
+      debt: (Number(debt) / 1e18).toFixed(4),
+      collateralValue: (Number(collateralValue) / 1e18).toFixed(4),
+      healthFactor: hf === null ? "no debt" : hf.toFixed(4),
+      status: hf === null ? "no debt" : (hf >= 1 ? "HEALTHY" : "LIQUIDATABLE")
+    });
+  }
+  return { wallet: user, markets: results.length, positions: results };
+}
